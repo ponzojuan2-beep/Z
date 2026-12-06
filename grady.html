@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grady · tu profe de inglés</title>
+<style>
+:root{--bg:#faf6f1;--ink:#0e1a3a;--mut:#667089;--or:#ec6a3c;--card:#fff;--ln:#eadfd3;--y:#f8ecd2;--r:#f7dcd8;--navy:#0e1a3a}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1226;--ink:#f3eee8;--mut:#a3a8c4;--card:#171d3a;--ln:#2a3260;--y:#5b4a1c;--r:#6b2c2c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
+header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--ln)}
+.dot{width:34px;height:34px;border-radius:50%;background:var(--or);position:relative}
+.dot:before,.dot:after{content:"";position:absolute;top:11px;width:5px;height:10px;border-radius:3px;background:#fff}
+.dot:before{left:9px}.dot:after{right:9px}
+h1{font:700 20px Georgia,serif;margin:0;flex:1}
+h1 b{color:var(--or)}
+button{font:inherit;cursor:pointer;border:0;border-radius:12px;padding:10px 14px;background:var(--navy);color:#fff}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--ln)}
+main{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.board{background:#0d1530;color:#e9ecff;border-radius:18px;padding:14px 16px;min-height:90px}
+.board small{color:#98a2d6}
+.board p{margin:6px 0 0;font-size:17px;white-space:pre-wrap}
+.msg{max-width:88%;padding:10px 13px;border-radius:16px;background:var(--card);border:1px solid var(--ln)}
+.msg.me{align-self:flex-end;background:var(--navy);color:#fff;border:0}
+.msg em{display:block;color:var(--mut);font-size:14px;font-style:normal;margin-top:4px}
+.prac{background:var(--card);border:1px solid var(--ln);border-radius:18px;padding:14px}
+.prac .w{font:24px Georgia,serif;display:flex;flex-wrap:wrap;gap:6px 8px;margin:8px 0}
+.w span{padding:2px 8px;border-radius:10px}
+.w .y{background:var(--y)}.w .r{background:var(--r)}
+.leg{font-size:13px;color:var(--mut)}
+.bar{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--ln);align-items:center}
+.bar input{flex:1;min-width:0;font:inherit;padding:11px 12px;border-radius:12px;border:1px solid var(--ln);background:var(--card);color:var(--ink)}
+#mic.on,#pr.on{background:#d93f3f}
+dialog{border:1px solid var(--ln);border-radius:18px;background:var(--card);color:var(--ink);width:min(92vw,420px)}
+dialog label{display:block;margin:10px 0 2px;font-size:14px;color:var(--mut)}
+dialog input{width:100%;font:inherit;padding:9px;border-radius:10px;border:1px solid var(--ln);background:var(--bg);color:var(--ink)}
+.st{font-size:13px;color:var(--mut);padding:0 16px 6px}
+</style></head><body>
+<header><div class="dot"></div><h1>Grady<b>Go</b> casero</h1><button class="ghost" id="cfgb">Ajustes</button></header>
+<main id="log">
+ <div class="board"><small>Pizarra</small><p id="board">Aquí aparece lo que Grady te va explicando.</p></div>
+ <div id="prac" class="prac" hidden></div>
+</main>
+<div class="st" id="st">Listo. Escribe o pulsa el micro.</div>
+<div class="bar">
+ <button id="mic" title="Hablar">🎤</button>
+ <input id="txt" placeholder="Habla o escribe en inglés…" autocomplete="off">
+ <button id="send">Enviar</button>
+</div>
+
+<dialog id="dlg"><form method="dialog">
+ <b>Ajustes</b>
+ <label>Clave de NVIDIA (build.nvidia.com)</label><input id="k" type="password" placeholder="nvapi-…">
+ <label>Modelo</label><input id="m">
+ <label>URL de proxy (opcional, si el navegador bloquea la API)</label><input id="p" placeholder="https://tu-worker.workers.dev">
+ <label>Modelo de fonemas</label><input id="h">
+ <p class="leg">La clave se guarda solo en este móvil.</p>
+ <button value="ok" id="save">Guardar</button>
+</form></dialog>
+
+<script type="module">
+const $=s=>document.querySelector(s),L=localStorage;
+const cfg={k:L.k||'',m:L.m||'meta/llama-3.1-8b-instruct',p:L.p||'',h:L.h||'Xenova/wav2vec2-lv-60-espeak-cv-ft'};
+const st=t=>$('#st').textContent=t;
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const SYS=`You are Grady, a friendly English tutor for a Spanish-speaking waiter (level A2-B1, goal B2, hospitality contexts). Reply ONLY with JSON, no markdown fences:
+{"say":"what you say aloud in English, max 2 short sentences","es":"short Spanish explanation or empty","board":"short notes for the whiteboard: corrections, new words, examples","practice":null or {"text":"short phrase to repeat (max 8 words)","words":[{"w":"word","ipa":"IPA of that word, no stress marks"}]}}
+Gently correct his mistakes, then keep the conversation going with one question. Offer a pronunciation phrase when it helps.`;
+let hist=[],cur=null;
+
+// ajustes
+$('#cfgb').onclick=()=>{for(const x of ['k','m','p','h'])$('#'+x).value=cfg[x];$('#dlg').showModal()};
+$('#save').onclick=()=>{for(const x of ['k','m','p','h']){cfg[x]=$('#'+x).value.trim();L[x]=cfg[x]}pipe=null};
+if(!cfg.k)setTimeout(()=>$('#cfgb').click(),300);
+
+// chat
+function add(cls,html){const d=document.createElement('div');d.className='msg '+cls;d.innerHTML=html;$('#log').insertBefore(d,$('#prac'));d.scrollIntoView({behavior:'smooth'});return d}
+function speak(t){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';u.rate=.9;speechSynthesis.speak(u)}
+async function llm(){
+ const base=(cfg.p||'https://integrate.api.nvidia.com').replace(/\/$/,'');
+ const r=await fetch(base+'/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+cfg.k},
+  body:JSON.stringify({model:cfg.m,messages:[{role:'system',content:SYS},...hist.slice(-12)],temperature:.6,max_tokens:600})});
+ if(!r.ok)throw new Error(r.status+' '+(await r.text()).slice(0,140));
+ return (await r.json()).choices[0].message.content;
+}
+async function ask(text,show=true){
+ if(!cfg.k){$('#cfgb').click();return}
+ if(show)add('me',esc(text));
+ hist.push({role:'user',content:text});st('Grady está pensando…');
+ try{
+  const raw=await llm();hist.push({role:'assistant',content:raw});
+  let j;try{j=JSON.parse(raw.match(/\{[\s\S]*\}/)[0])}catch{j={say:raw,es:'',board:'',practice:null}}
+  add('',esc(j.say)+(j.es?`<em>${esc(j.es)}</em>`:''));
+  if(j.board)$('#board').textContent=j.board;
+  speak(j.say);setPrac(j.practice);st('Listo.');
+ }catch(e){st('Error: '+e.message+(String(e.message).includes('Failed to fetch')?' (probable bloqueo CORS: usa un proxy en Ajustes)':''))}
+}
+const send=()=>{const t=$('#txt').value.trim();if(t){$('#txt').value='';ask(t)}};
+$('#send').onclick=send;$('#txt').onkeydown=e=>e.key=='Enter'&&send();
+
+// micro para chat (texto)
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec;
+$('#mic').onclick=()=>{
+ if(!SR)return st('Este navegador no tiene dictado. Usa Chrome o escribe.');
+ if(rec){rec.stop();return}
+ rec=new SR();rec.lang='en-US';rec.interimResults=false;
+ rec.onresult=e=>{const t=e.results[0][0].transcript;ask(t)};
+ rec.onend=()=>{rec=null;$('#mic').classList.remove('on')};
+ rec.onerror=e=>st('Micro: '+e.error);
+ rec.start();$('#mic').classList.add('on');st('Te escucho…');
+};
+
+// práctica de pronunciación
+function setPrac(p){
+ cur=p&&p.words&&p.words.length?p:null;const box=$('#prac');
+ if(!cur){box.hidden=true;return}
+ box.hidden=false;
+ box.innerHTML=`<b>Repite la frase</b><div class="w" id="ws">${cur.words.map(w=>`<span>${esc(w.w)}</span>`).join('')}</div>
+ <div class="leg"><span style="background:var(--y);padding:0 6px;border-radius:6px">Mejorable</span> <span style="background:var(--r);padding:0 6px;border-radius:6px">Otro sonido</span></div>
+ <p style="display:flex;gap:8px;margin:10px 0 0"><button class="ghost" id="hear">🔊 Escuchar</button><button id="pr">🎙️ Grabar</button></p>`;
+ $('#hear').onclick=()=>speak(cur.words.map(w=>w.w).join(' '));
+ $('#pr').onclick=toggleRec;box.scrollIntoView({behavior:'smooth'});
+}
+let pipe,mr,chunks=[];
+async function getPipe(){
+ if(pipe)return pipe;st('Cargando modelo de fonemas (solo la primera vez)…');
+ const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2');
+ env.allowLocalModels=false;
+ pipe=await pipeline('automatic-speech-recognition',cfg.h);return pipe;
+}
+async function toggleRec(){
+ const b=$('#pr');
+ if(mr&&mr.state=='recording'){mr.stop();return}
+ try{
+  const s=await navigator.mediaDevices.getUserMedia({audio:true});
+  mr=new MediaRecorder(s);chunks=[];
+  mr.ondataavailable=e=>chunks.push(e.data);
+  mr.onstop=async()=>{s.getTracks().forEach(t=>t.stop());b.classList.remove('on');b.textContent='🎙️ Grabar';await evaluate(new Blob(chunks))};
+  mr.start();b.classList.add('on');b.textContent='⏹ Parar';st('Grabando…');
+ }catch(e){st('No pude abrir el micro: '+e.message)}
+}
+const MAP={'ɹ':'r','ɐ':'ʌ','ɜ':'ɚ','ɝ':'ɚ','g':'ɡ','ɫ':'l','ʧ':'tʃ','ʤ':'dʒ','ɾ':'t','ᵻ':'ɪ','ɑ':'ɒ'};
+const norm=s=>[...String(s).replace(/[ˈˌːˑ\s.‿ʰ]/g,'')].map(c=>MAP[c]||c).join('');
+function score(words,got){
+ const g=[...norm(got)],e=[],wi=[];
+ words.forEach((w,i)=>[...norm(w.ipa)].forEach(c=>{e.push(c);wi.push(i)}));
+ const n=e.length,m=g.length,d=Array.from({length:n+1},(_,i)=>{const r=Array(m+1).fill(0);r[0]=i;return r});
+ for(let j=0;j<=m;j++)d[0][j]=j;
+ for(let i=1;i<=n;i++)for(let j=1;j<=m;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(e[i-1]==g[j-1]?0:1));
+ const ok=Array(n).fill(0);let i=n,j=m;
+ while(i>0&&j>0){
+  if(e[i-1]==g[j-1]&&d[i][j]==d[i-1][j-1]){ok[i-1]=1;i--;j--}
+  else if(d[i][j]==d[i-1][j-1]+1){i--;j--}
+  else if(d[i][j]==d[i-1][j]+1)i--;
+  else j--;
+ }
+ return words.map((w,k)=>{let t=0,o=0;wi.forEach((x,p)=>{if(x==k){t++;o+=ok[p]}});return t?o/t:1});
+}
+async function evaluate(blob){
+ try{
+  const p=await getPipe();st('Analizando tu pronunciación…');
+  const ac=new AudioContext({sampleRate:16000});
+  const buf=await ac.decodeAudioData(await blob.arrayBuffer());
+  const out=await p(buf.getChannelData(0));
+  const sc=score(cur.words,out.text);
+  const spans=[...document.querySelectorAll('#ws span')];
+  sc.forEach((v,i)=>{spans[i].className=v>=.8?'':v>=.5?'y':'r'});
+  const bad=cur.words.filter((_,i)=>sc[i]<.8).map(w=>w.w);
+  st(bad.length?'Revisa: '+bad.join(', '):'¡Muy bien! Todas las palabras suenan correctas.');
+  ask(`I tried to say "${cur.words.map(w=>w.w).join(' ')}". My weak words were: ${bad.join(', ')||'none'}. Give me a short tip in Spanish for the hardest sound and a new phrase.`,false);
+ }catch(e){st('Error de fonemas: '+e.message+' (revisa el modelo en Ajustes)')}
+}
+</script></body></html>
